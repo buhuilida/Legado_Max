@@ -29,9 +29,7 @@ object ParagraphBubbleRenderer {
     const val SCHEME_PREFIX = "bubble://paragraph"
 
     /** 判断 URL 是否为气泡请求 */
-    fun isBubbleSrc(src: String): Boolean {
-        return src.startsWith(SCHEME_PREFIX)
-    }
+    fun isBubbleSrc(src: String): Boolean = src.startsWith(SCHEME_PREFIX)
 
     /** 根据缩放比例计算气泡渲染尺寸 */
     fun getSize(src: String): Size {
@@ -48,10 +46,15 @@ object ParagraphBubbleRenderer {
         return baseWidth * scale
     }
 
-    /** 生成缓存 key，包含配置版本、缩放、模式、颜色等信息 */
-    fun cacheKey(src: String, width: Int, height: Int?): String {
+    /**
+     * 生成缓存 key，包含配置版本、缩放、模式、颜色等信息。
+     *
+     * @param night 覆盖日/夜间配色判定；null 表示跟随 App 当前主题。
+     *   Web 阅读器的主题都是浅色的，会显式传 false。
+     */
+    fun cacheKey(src: String, width: Int, height: Int?, night: Boolean? = null): String {
         val config = BubblePackageManager.currentEntry().config
-        val color = resolveColor(config, status(src), displayColor(src))
+        val color = resolveColor(config, status(src), displayColor(src), night)
         return buildString {
             append(src)
             append("#")
@@ -65,7 +68,7 @@ object ParagraphBubbleRenderer {
             append("#")
             append(config.sizeScale)
             append("#")
-            append(if (AppConfig.isNightTheme) "night" else "day")
+            append(if (night ?: AppConfig.isNightTheme) "night" else "day")
             append("#")
             append(color)
         }
@@ -75,9 +78,9 @@ object ParagraphBubbleRenderer {
      * 渲染气泡位图。
      * 从 URL 解析数字和状态，替换 SVG 模板占位符后生成位图。
      */
-    fun render(src: String, width: Int, height: Int?): Bitmap? {
+    fun render(src: String, width: Int, height: Int?, night: Boolean? = null): Bitmap? {
         val config = BubblePackageManager.currentEntry().config
-        val color = resolveColor(config, status(src), displayColor(src))
+        val color = resolveColor(config, status(src), displayColor(src), night)
         val text = displayText(src)
         val svg = config.svgTemplate
             .replaceBubbleValue(listOf("displayText", "num"), text)
@@ -88,7 +91,8 @@ object ParagraphBubbleRenderer {
     private fun resolveColor(
         config: BubblePackageManager.Config,
         status: String,
-        overrideColor: String?
+        overrideColor: String?,
+        night: Boolean? = null,
     ): String {
         val emphasis = status.equals("emphasis", true)
         val fallback = if (emphasis) {
@@ -96,7 +100,7 @@ object ParagraphBubbleRenderer {
         } else {
             BubblePackageManager.DEFAULT_NORMAL_COLOR
         }
-        val themeColor = if (AppConfig.isNightTheme) {
+        val themeColor = if (night ?: AppConfig.isNightTheme) {
             if (emphasis) config.nightEmphasisColor else config.nightNormalColor
         } else {
             if (emphasis) config.dayEmphasisColor else config.dayNormalColor
@@ -111,20 +115,14 @@ object ParagraphBubbleRenderer {
         }.getOrDefault(fallback)
     }
 
-    private fun displayText(src: String): String {
-        return queryValue(src, "displayText")
-            .ifBlank { queryValue(src, "num") }
-    }
+    private fun displayText(src: String): String = queryValue(src, "displayText")
+        .ifBlank { queryValue(src, "num") }
 
-    private fun status(src: String): String {
-        return queryValue(src, "status").ifBlank { "normal" }
-    }
+    private fun status(src: String): String = queryValue(src, "status").ifBlank { "normal" }
 
-    private fun displayColor(src: String): String? {
-        return queryValue(src, "displayColor")
-            .ifBlank { queryValue(src, "color") }
-            .takeIf { it.isNotBlank() }
-    }
+    private fun displayColor(src: String): String? = queryValue(src, "displayColor")
+        .ifBlank { queryValue(src, "color") }
+        .takeIf { it.isNotBlank() }
 
     private fun queryValue(src: String, key: String): String {
         val query = src.substringAfter('?', "")
@@ -140,7 +138,7 @@ object ParagraphBubbleRenderer {
         val namePattern = names.joinToString("|") { Regex.escape(it) }
         val regex = Regex(
             """\$\{(?:$namePattern)\}|\$(?:$namePattern)\b|\{\{(?:$namePattern)\}\}""",
-            RegexOption.IGNORE_CASE
+            RegexOption.IGNORE_CASE,
         )
         return replace(regex) { value }
     }

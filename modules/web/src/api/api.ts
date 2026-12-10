@@ -87,6 +87,31 @@ const getBookContent = (
       chapterIndex,
   )
 
+export type ReviewPage = {
+  url: string
+  html?: string | null
+  preloadJs?: string | null
+}
+
+/**
+ * 获取段评页面。段评入口是书源写在气泡图片上的脚本，
+ * 浏览器执行不了，必须由 App 侧执行后把页面回传。
+ */
+const getReview = (
+  /** @type {string} */ bookUrl: string,
+  /** @type {number} */ chapterIndex: number,
+  /** @type {string} */ src: string,
+) =>
+  ajax.get<LeagdoApiResponse<ReviewPage>>(
+    'getReview?url=' +
+      encodeURIComponent(bookUrl) +
+      '&index=' +
+      chapterIndex +
+      '&src=' +
+      encodeURIComponent(src),
+    { timeout: 30000 },
+  )
+
 // webSocket
 const search = (
   searchKey: string,
@@ -190,6 +215,7 @@ const getProxyImageUrl = (
   bookUrl: string,
   src: string,
   width: number | `${number}`,
+  night?: boolean,
 ) => {
   if (src.startsWith(legado_http_entry_point)) return src
   return new URL(
@@ -198,7 +224,9 @@ const getProxyImageUrl = (
       '&url=' +
       encodeURIComponent(bookUrl) +
       '&width=' +
-      width,
+      width +
+      // 段评气泡是 App 端按气泡包渲染的，日/夜间配色由 Web 主题决定
+      (night === undefined ? '' : '&night=' + (night ? 1 : 0)),
     legado_http_entry_point,
   ).toString()
 }
@@ -232,6 +260,7 @@ export default {
   getBookShelf,
   getChapterList,
   getBookContent,
+  getReview,
   search,
   saveBook,
   deleteBook,

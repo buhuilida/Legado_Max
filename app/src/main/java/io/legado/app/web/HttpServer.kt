@@ -27,14 +27,14 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
 
     private val apiPaths = setOf(
         "/getBookSource", "/getBookSources",
-        "/getBookshelf", "/getChapterList", "/refreshToc", "/getBookContent",
+        "/getBookshelf", "/getChapterList", "/refreshToc", "/getBookContent", "/getReview",
         "/cover", "/image", "/getReadConfig",
         "/getRssSource", "/getRssSources",
         "/getReplaceRules", "/backupPreview", "/backup", "/backup/",
         "/saveBookSource", "/saveBookSources", "/deleteBookSources",
         "/saveBook", "/deleteBook", "/saveBookProgress", "/addLocalBook", "/saveReadConfig",
         "/saveRssSource", "/saveRssSources", "/deleteRssSources",
-        "/saveReplaceRule", "/deleteReplaceRule", "/testReplaceRule"
+        "/saveReplaceRule", "/deleteReplaceRule", "/testReplaceRule",
     )
 
     private fun isApiRequest(uri: String): Boolean = uri in apiPaths
@@ -48,7 +48,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             return newFixedLengthResponse(
                 Response.Status.UNAUTHORIZED,
                 "application/json",
-                """{"isSuccess":false,"errorMsg":"Unauthorized: invalid or missing token"}"""
+                """{"isSuccess":false,"errorMsg":"Unauthorized: invalid or missing token"}""",
             ).apply {
                 addHeader("Access-Control-Allow-Origin", session.headers["origin"] ?: "*")
                 addHeader("WWW-Authenticate", "Bearer realm=\"legado\"")
@@ -60,7 +60,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
     override fun serve(session: IHTTPSession): Response {
         WebService.serve()
         var returnData: ReturnData? = null
-        //必须保留完整头（含boundary）：用contentType重写会剥掉boundary，multipart解析必然失败
+        // 必须保留完整头（含boundary）：用contentType重写会剥掉boundary，multipart解析必然失败
         val ct = ContentType(session.headers["content-type"]).tryUTF8()
         session.headers["content-type"] = ct.contentTypeHeader
         var uri = session.uri
@@ -136,7 +136,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                     val parameters = session.parameters
 
                     when (uri) {
-                        //书架页按钮会以 /backup/ 带尾斜杠访问，两种写法都要命中备份接口
+                        // 书架页按钮会以 /backup/ 带尾斜杠访问，两种写法都要命中备份接口
                         "/backup", "/backup/" -> {
                             val response = BackupController.backup()
                             response.addHeader("Access-Control-Allow-Origin", session.headers["origin"])
@@ -154,6 +154,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                         "/getChapterList" -> BookController.getChapterList(parameters)
                         "/refreshToc" -> BookController.refreshToc(parameters)
                         "/getBookContent" -> BookController.getBookContent(parameters)
+                        "/getReview" -> BookController.getReviewPage(parameters)
                         "/cover" -> BookController.getCover(parameters)
                         "/image" -> BookController.getImg(parameters)
                         "/getReadConfig" -> BookController.getWebReadConfig()
@@ -169,8 +170,9 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             }
 
             if (returnData == null) {
-                if (uri.endsWith("/"))
+                if (uri.endsWith("/")) {
                     uri += "index.html"
+                }
                 return assetsWeb.getResponse(uri)
             }
 
@@ -184,7 +186,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                     Response.Status.OK,
                     "image/png",
                     inputStream,
-                    byteArray.size.toLong()
+                    byteArray.size.toLong(),
                 )
             } else {
                 val data = returnData.data
@@ -198,7 +200,7 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
                     newChunkedResponse(
                         Response.Status.OK,
                         "application/json",
-                        pipe.source.buffer().inputStream()
+                        pipe.source.buffer().inputStream(),
                     )
                 } else {
                     newFixedLengthResponse(GSON.toJson(returnData))
@@ -216,11 +218,9 @@ class HttpServer(port: Int) : NanoHTTPD(port) {
             }
             return newFixedLengthResponse(e.message)
         }
-
     }
 
     companion object {
         private const val TAG = "HttpServer"
     }
-
 }

@@ -62,29 +62,26 @@ object ImageProvider {
 
         val count get() = putCount() + createCount() - evictionCount() - removeCount
 
-        override fun sizeOf(key: String, value: Bitmap): Int {
-            return value.byteCount
-        }
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
 
         override fun entryRemoved(
             evicted: Boolean,
             key: String,
             oldValue: Bitmap,
-            newValue: Bitmap?
+            newValue: Bitmap?,
         ) {
             if (!evicted) {
                 synchronized(this) {
                     removeCount++
                 }
             }
-            //错误图片不能释放,占位用,防止一直重复获取图片
+            // 错误图片不能释放,占位用,防止一直重复获取图片
             if (oldValue != errorBitmap) {
                 oldValue.recycle()
-                //putDebug("ImageProvider: trigger bitmap recycle. URI: $filePath")
-                //putDebug("ImageProvider : cacheUsage ${size()}bytes / ${maxSize()}bytes")
+                // putDebug("ImageProvider: trigger bitmap recycle. URI: $filePath")
+                // putDebug("ImageProvider : cacheUsage ${size()}bytes / ${maxSize()}bytes")
             }
         }
-
     }
 
     /**
@@ -102,18 +99,14 @@ object ImageProvider {
      * @param key 键
      * @return 位图
      */
-    fun get(key: String): Bitmap? {
-        return bitmapLruCache[key]
-    }
+    fun get(key: String): Bitmap? = bitmapLruCache[key]
 
     /**
      * 从缓存移除位图
      * @param key 键
      * @return 被移除的位图
      */
-    fun remove(key: String): Bitmap? {
-        return bitmapLruCache.remove(key)
-    }
+    fun remove(key: String): Bitmap? = bitmapLruCache.remove(key)
 
     /**
      * 获取未回收的位图
@@ -155,7 +148,7 @@ object ImageProvider {
     suspend fun cacheImage(
         book: Book,
         src: String,
-        bookSource: BookSource?
+        bookSource: BookSource?,
     ): File {
         return withContext(IO) {
             val vFile = BookHelp.getImage(book, src)
@@ -186,7 +179,7 @@ object ImageProvider {
     suspend fun getImageSize(
         book: Book,
         src: String,
-        bookSource: BookSource?
+        bookSource: BookSource?,
     ): Size {
         if (ParagraphBubbleRenderer.isBubbleSrc(src)) {
             return ParagraphBubbleRenderer.getSize(src)
@@ -197,11 +190,11 @@ object ImageProvider {
         op.inJustDecodeBounds = true
         BitmapFactory.decodeFile(file.absolutePath, op)
         if (op.outWidth < 1 && op.outHeight < 1) {
-            //svg size
+            // svg size
             val size = SvgUtils.getSize(file.absolutePath)
             if (size != null) return size
             putDebug("ImageProvider: $src Unsupported image type")
-            //file.delete() 重复下载
+            // file.delete() 重复下载
             return Size(errorBitmap.width, errorBitmap.height)
         }
         return Size(op.outWidth, op.outHeight)
@@ -210,7 +203,7 @@ object ImageProvider {
     suspend fun isGif(
         book: Book,
         src: String,
-        bookSource: BookSource?
+        bookSource: BookSource?,
     ): Boolean {
         val file = cacheImage(book, src, bookSource)
         return isGifFile(file)
@@ -240,7 +233,7 @@ object ImageProvider {
         src: String,
         width: Int,
         height: Int,
-        bookSource: BookSource?
+        bookSource: BookSource?,
     ): GifDrawable? = withContext(IO) {
         val vFile = cacheImage(book, src, bookSource)
         if (!isGifFile(vFile)) {
@@ -262,30 +255,31 @@ object ImageProvider {
         book: Book,
         src: String,
         width: Int,
-        height: Int? = null
+        height: Int? = null,
+        night: Boolean? = null,
     ): Bitmap {
         if (ParagraphBubbleRenderer.isBubbleSrc(src)) {
-            val cacheKey = ParagraphBubbleRenderer.cacheKey(src, width, height)
+            val cacheKey = ParagraphBubbleRenderer.cacheKey(src, width, height, night)
             getNotRecycled(cacheKey)?.let { return it }
             return kotlin.runCatching {
-                ParagraphBubbleRenderer.render(src, width, height)
+                ParagraphBubbleRenderer.render(src, width, height, night)
                     ?: throw NoStackTraceException(appCtx.getString(R.string.error_decode_bitmap))
             }.onSuccess {
                 put(cacheKey, it)
             }.onFailure {
-                //错误图片占位,防止重复获取
+                // 错误图片占位,防止重复获取
                 put(cacheKey, errorBitmap)
             }.getOrDefault(errorBitmap)
         }
-        //src为空白时 可能被净化替换掉了 或者规则失效
+        // src为空白时 可能被净化替换掉了 或者规则失效
         if (book.getUseReplaceRule() && src.isBlank()) {
             book.setUseReplaceRule(false)
             appCtx.toastOnUi(R.string.error_image_url_empty)
         }
         val vFile = BookHelp.getImage(book, src)
         if (!vFile.exists()) return errorBitmap
-        //epub文件提供图片链接是相对链接，同时阅读多个epub文件，缓存命中错误
-        //bitmapLruCache的key同一改成缓存文件的路径
+        // epub文件提供图片链接是相对链接，同时阅读多个epub文件，缓存命中错误
+        // bitmapLruCache的key同一改成缓存文件的路径
         val cacheBitmap = getNotRecycled(vFile.absolutePath)
         if (cacheBitmap != null) return cacheBitmap
         return kotlin.runCatching {
@@ -295,7 +289,7 @@ object ImageProvider {
             put(vFile.absolutePath, bitmap)
             bitmap
         }.onFailure {
-            //错误图片占位,防止重复获取
+            // 错误图片占位,防止重复获取
             put(vFile.absolutePath, errorBitmap)
         }.getOrDefault(errorBitmap)
     }
@@ -306,5 +300,4 @@ object ImageProvider {
     fun clear() {
         bitmapLruCache.evictAll()
     }
-
 }

@@ -5,10 +5,14 @@
     :key="index"
     ref="paragraphRef"
     :data-chapterpos="chapterPos[index]"
+    @click="onClickContent"
   >
     <img
       class="full"
-      v-if="/^\s*<img[^>]*src[^>]+>$/.test(String(para))"
+      v-if="
+        /^\s*<img[^>]*src[^>]+>$/.test(String(para)) &&
+        !String(para).includes('data-review')
+      "
       :src="getImageSrc(para)"
       @error.once="proxyImage"
       loading="lazy"
@@ -26,6 +30,8 @@ import type { webReadConfig } from '@/web'
 const store = useBookStore()
 const readWidth = computed(() => store.config.readWidth)
 const lineImgWidth = computed(() => store.config.fontSize * 2)
+// 段评气泡由 App 端按气泡包渲染，日/夜间配色要跟 Web 主题而不是 App 主题
+const isNight = computed(() => store.isNight)
 const bookUrl = computed(() => store.readingBook.bookUrl)
 
 const props = defineProps<{
@@ -53,6 +59,7 @@ const replaceImage = (content: string) => {
         bookUrl.value,
         src,
         lineImgWidth.value,
+        isNight.value,
       )
       return match.replace(src, proxySrc)
     }
@@ -71,6 +78,7 @@ const getImageSrc = (content: string) => {
       bookUrl.value,
       src,
       readWidth.value,
+      isNight.value,
     )
   return src
 }
@@ -143,7 +151,22 @@ defineExpose({
   scrollToReadedLength,
 })
 let intersectionObserver: IntersectionObserver | null = null
-const emit = defineEmits(['readedLengthChange'])
+const emit = defineEmits(['readedLengthChange', 'reviewClick'])
+
+/**
+ * 段评气泡点击：把书源写在气泡上的原始 src 交给上层弹半屏面板。
+ * 防抖交给上层，这里只负责拦住冒泡——阅读页整页点击会切换工具栏。
+ */
+const onClickContent = (event: MouseEvent) => {
+  const img = (event.target as HTMLElement | null)?.closest?.(
+    'img[data-review]',
+  ) as HTMLImageElement | null
+  if (!img) return
+  event.stopPropagation()
+  const src = img.getAttribute('data-review')
+  if (!src) return
+  emit('reviewClick', { src, chapterIndex: props.chapterIndex })
+}
 onMounted(() => {
   intersectionObserver = new IntersectionObserver(
     entries => {
@@ -194,6 +217,15 @@ p {
 
   :deep(img) {
     height: 1em;
+  }
+
+  :deep(.review-bubble) {
+    height: 1.05em;
+    vertical-align: -0.12em;
+  }
+
+  :deep(img[data-review]) {
+    cursor: pointer;
   }
 }
 

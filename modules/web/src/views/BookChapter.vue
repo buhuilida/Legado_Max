@@ -96,6 +96,7 @@
             :fontSize="fontSize"
             :fontFamily="fontFamily"
             @readedLengthChange="onReadedLengthChange"
+            @reviewClick="onReviewClick"
             v-if="showContent"
           />
         </div>
@@ -103,6 +104,12 @@
         <div class="bottom-bar" ref="bottom"></div>
       </div>
     </div>
+    <review-panel
+      v-model:visible="reviewVisible"
+      :bookUrl="reviewBookUrl"
+      :chapterIndex="reviewChapterIndex"
+      :reviewSrc="reviewSrc"
+    />
   </div>
 </template>
 
@@ -134,6 +141,20 @@ const chapterPos = computed({
   get: () => store.readingBook.chapterPos,
   set: value => (store.readingBook.chapterPos = value),
 })
+
+// 段评半屏面板：src 是书源写在气泡上的原始图片地址，交给 App 侧执行点击脚本
+const reviewVisible = ref(false)
+const reviewSrc = ref('')
+const reviewChapterIndex = ref(0)
+const reviewBookUrl = computed(() => store.readingBook.bookUrl)
+
+const onReviewClick = (payload: { src: string; chapterIndex: number }) => {
+  // 章节数组下标要换回目录里的真实章节序号，App 侧按它查章节
+  const chapter = catalog.value?.[payload.chapterIndex]
+  reviewChapterIndex.value = chapter?.index ?? payload.chapterIndex
+  reviewSrc.value = payload.src
+  reviewVisible.value = true
+}
 const chapterIndex = computed({
   get: () => store.readingBook.chapterIndex,
   set: value => (store.readingBook.chapterIndex = value),

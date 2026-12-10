@@ -1,10 +1,12 @@
 package io.legado.app.api.controller
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.graphics.drawable.Drawable
 import androidx.core.graphics.drawable.toBitmap
 import com.bumptech.glide.Glide
 import io.legado.app.api.ReturnData
+import io.legado.app.constant.AppPattern
 import io.legado.app.constant.EventBus
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
@@ -19,9 +21,12 @@ import io.legado.app.help.book.isLocal
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.glide.ImageLoader
 import io.legado.app.model.BookCover
+import io.legado.app.model.ParagraphBubbleRenderer
 import io.legado.app.model.ImageProvider
 import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.model.review.ParagraphBubbleParser
+import io.legado.app.model.review.ParagraphReviewProvider
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.utils.GSON
 import io.legado.app.utils.cnCompare
@@ -34,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import splitties.init.appCtx
 import java.io.File
+import java.util.regex.Matcher
 import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 
@@ -113,9 +119,13 @@ object BookController {
             this.bookSource = appDb.bookSourceDao.getBookSource(book.origin)
         }
         this.bookUrl = bookUrl
+        val isBubble = ParagraphBubbleRenderer.isBubbleSrc(src)
+        // 气泡配色跟随 Web 主题（浏览器端传 night），没传就按日间处理
+        val night = parameters["night"]?.firstOrNull()?.toBoolean() ?: false
         val bitmap = runBlocking {
-            ImageProvider.cacheImage(book, src, bookSource)
-            ImageProvider.getImage(book, src, width)
+            // 段评气泡是本地按 SVG 模板渲染的，没有网络资源可缓存
+            if (!isBubble) ImageProvider.cacheImage(book, src, bookSource)
+            ImageProvider.getImage(book, src, width, night = if (isBubble) night else null)
         }
         return returnData.setData(bitmap)
     }
@@ -203,27 +213,94 @@ object BookController {
         var content: String? = BookHelp.getContent(book, chapter)
         if (content != null) {
             val contentProcessor = ContentProcessor.get(book.name, book.origin)
-            content = runBlocking {
+            val processed = runBlocking {
                 contentProcessor.getContent(book, chapter, content, includeTitle = false)
                     .toString()
             }
-            return returnData.setData(content)
+            return returnData.setData(withReviewBubbles(processed))
         }
         val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
             ?: return returnData.setErrorMsg("未找到书源")
         try {
-            content = runBlocking {
+            val processed = runBlocking {
                 WebBook.getContentAwait(bookSource, book, chapter).let {
                     val contentProcessor = ContentProcessor.get(book.name, book.origin)
                     contentProcessor.getContent(book, chapter, it, includeTitle = false)
                         .toString()
                 }
             }
-            returnData.setData(content)
+            returnData.setData(withReviewBubbles(processed))
         } catch (e: Exception) {
             returnData.setErrorMsg(e.stackTraceStr)
         }
         return returnData
+    }
+
+    /**
+     * 把书源的段评入口（`dp:` 协议 / 老格式气泡图片）改写成浏览器能显示的气泡。
+     *
+     * 气泡地址走 `bubble://paragraph?...`，由 `/image` 用 App 的气泡包渲染，
+     * Web 端因此和原生阅读看到的气泡样式完全一致；原始 src 放进 `data-review`，
+     * 点击时前端回传给 [getReviewPage] 重新解析。
+     *
+     * 刻意保留 `<img>` 标签：Web 阅读进度按“每个 img 算 1 个字”统计章节内偏移，
+     * 换成 span/div 会让整章的分段定位与滚动进度错位。
+     */
+    private fun withReviewBubbles(content: String): String {
+        if (!AppConfig.forceSoftwareParagraphBubble) return content
+        if (!content.contains("<img")) return content
+        val matcher = AppPattern.imgPattern.matcher(content)
+        if (!matcher.find()) return content
+        val sb = StringBuffer(content.length + 64)
+        do {
+            val src = matcher.group(1)
+            val parsed = src?.let { ParagraphBubbleParser.parse(it) }
+            val replacement = if (parsed != null && parsed.converted) {
+                buildReviewBubbleImg(parsed)
+            } else {
+                matcher.group()
+            }
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement))
+        } while (matcher.find())
+        matcher.appendTail(sb)
+        return sb.toString()
+    }
+
+    private fun buildReviewBubbleImg(parsed: ParagraphBubbleParser.Result): String = buildString {
+        append("<img class=\"review-bubble\" src=\"").append(parsed.renderSrc).append('"')
+        // 没有点击脚本的气泡只是展示用，不带 data-review，前端就不会给点击态
+        if (parsed.click != null) {
+            append(" data-review=\"").append(Uri.encode(parsed.src)).append('"')
+        }
+        append(">")
+    }
+
+    /**
+     * 获取段评页面（Web 书架点击气泡时调用）。
+     *
+     * 执行书源写在气泡上的点击脚本，截获 `java.showBrowser` 的入参回传给浏览器，
+     * 由前端用半屏面板渲染。
+     */
+    fun getReviewPage(parameters: Map<String, List<String>>): ReturnData {
+        val returnData = ReturnData()
+        val bookUrl = parameters["url"]?.firstOrNull()
+            ?: return returnData.setErrorMsg("参数url不能为空")
+        val index = parameters["index"]?.firstOrNull()?.toIntOrNull()
+            ?: return returnData.setErrorMsg("参数index不能为空")
+        val src = parameters["src"]?.firstOrNull()
+            ?: return returnData.setErrorMsg("参数src不能为空")
+        val book = appDb.bookDao.getBook(bookUrl)
+            ?: return returnData.setErrorMsg("未找到对应书籍")
+        val bookSource = appDb.bookSourceDao.getBookSource(book.origin)
+            ?: return returnData.setErrorMsg("未找到对应书源")
+        val chapter = appDb.bookChapterDao.getChapter(bookUrl, index)
+            ?: return returnData.setErrorMsg("未找到对应章节")
+        return runCatching {
+            runBlocking { ParagraphReviewProvider.load(book, chapter, bookSource, src) }
+        }.fold(
+            onSuccess = { returnData.setData(it) },
+            onFailure = { returnData.setErrorMsg(it.localizedMessage ?: "段评加载失败") },
+        )
     }
 
     /**
